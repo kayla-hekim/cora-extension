@@ -74,6 +74,13 @@ function createPanel(courseInfo, state = 'loading') {
   `;
   
   document.body.appendChild(panel);
+
+  // Apply saved panel width
+  chrome.storage.local.get('coraPanelWidth', (result) => {
+    if (result.coraPanelWidth) {
+      panel.style.setProperty('--cora-panel-width', result.coraPanelWidth + 'px');
+    }
+  });
   
   // Add animation class after a brief delay
   setTimeout(() => {
@@ -255,6 +262,23 @@ async function showSettings() {
         </div>
       </div>
       
+      <div style="margin-bottom: 20px; padding: 12px; background: #f9f9f9; border-radius: 6px; border: 1px solid #e5ddc3;">
+        <div style="font-size: 14px; font-weight: 600; color: #003d52; margin-bottom: 8px;">📐 Panel Width</div>
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <input type="range" id="cora-panel-width-slider" min="300" max="800" step="10" value="400" style="
+            flex: 1;
+            height: 6px;
+            -webkit-appearance: none;
+            appearance: none;
+            background: #e5ddc3;
+            border-radius: 3px;
+            outline: none;
+            cursor: pointer;
+          " />
+          <span id="cora-panel-width-value" style="font-size: 13px; font-weight: 600; color: #003d52; min-width: 45px; text-align: right;">400px</span>
+        </div>
+      </div>
+
       <div id="cora-settings-message" style="margin-bottom: 15px; padding: 10px; border-radius: 6px; font-size: 13px; display: none;"></div>
       
       <div style="display: flex; gap: 10px; justify-content: flex-end;">
@@ -339,6 +363,29 @@ async function showSettings() {
   // Clear logs button
   modal.querySelector('#cora-clear-logs-btn').addEventListener('click', async () => {
     await clearLogs();
+  });
+
+  // Panel width slider
+  const widthSlider = modal.querySelector('#cora-panel-width-slider');
+  const widthValue = modal.querySelector('#cora-panel-width-value');
+
+  chrome.storage.local.get('coraPanelWidth', (result) => {
+    const saved = result.coraPanelWidth || 400;
+    widthSlider.value = saved;
+    widthValue.textContent = saved + 'px';
+  });
+
+  widthSlider.addEventListener('input', () => {
+    const w = widthSlider.value;
+    widthValue.textContent = w + 'px';
+    const panel = document.getElementById('cora-panel');
+    if (panel) {
+      panel.style.setProperty('--cora-panel-width', w + 'px');
+    }
+  });
+
+  widthSlider.addEventListener('change', () => {
+    chrome.storage.local.set({ coraPanelWidth: parseInt(widthSlider.value) });
   });
   
   // Click outside to close
@@ -1312,9 +1359,10 @@ function insertCoraButtonInContainer(container, shareButton, row, rowId) {
   coraButton.className = 'cora-action-button cx-MuiButtonBase-root cx-MuiButton-root cx-MuiButton-outlined';
   coraButton.tabIndex = 0;
   coraButton.type = 'button';
+  const logoUrl = chrome.runtime.getURL('assets/cora_logo_white.png');
   coraButton.innerHTML = `
     <span class="cx-MuiButton-label">
-      ✨ Cora
+      <img src="${logoUrl}" alt="Cora" class="cora-button-logo">
     </span>
   `;
   

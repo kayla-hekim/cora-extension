@@ -38,13 +38,21 @@
   font-size: 14px !important;
 }
 
+.cora-button-logo {
+  height: 48px !important;
+  width: auto !important;
+  display: block !important;
+}
+
 /* Side Panel */
 .cora-panel {
+  --cora-panel-width: 400px;
   position: fixed;
   top: 0;
-  right: -420px;
-  width: 400px;
+  right: calc(-1 * var(--cora-panel-width) - 20px);
+  width: var(--cora-panel-width);
   height: 100vh;
+  overflow-x: hidden;
   background: white;
   box-shadow: -4px 0 20px rgba(0, 0, 0, 0.2);
   z-index: 10000;
@@ -170,6 +178,7 @@
 .cora-panel-content {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 20px;
 }
 

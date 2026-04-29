@@ -42,6 +42,7 @@
   "web_accessible_resources": [
     {
       "resources": [
+        "assets/cora_mini_logo.png",
         "assets/cora_logo_white.png",
         "assets/question-mark.svg",
         "assets/settings-gear.svg",
