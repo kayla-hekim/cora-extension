@@ -12,22 +12,34 @@ const config = {
     temperature: 0.7
   },
   
-  // Google Custom Search Configuration (pre-configured)
-  google: {
-    apiKey: '',
-    searchEngineId: '6641afaaa84b34665',
-    maxResults: 5
-  },
-  
   // Search Sources
+  // theCourseForum is looked up directly (no search API, no key).
+  // Everything that depends on theCourseForum's URLs or page markup lives here,
+  // so if their site changes, update these values instead of the code.
   sources: {
     theCourseForum: {
       name: 'theCourseForum',
-      siteSearch: 'thecourseforum.com'
+      siteSearch: 'thecourseforum.com',
+      enabled: true,
+      baseUrl: 'https://thecourseforum.com',
+      // Course page ({mnemonic}, {number})
+      coursePath: '/course/{mnemonic}/{number}/',
+      // Query added to the course page so it lists every past instructor,
+      // not just the current semester's
+      allInstructorsQuery: 'latest=false',
+      // Fallback when the course page isn't found at the expected path ({query})
+      searchPath: '/search/?q={query}',
+      // Links from a course page to one instructor's page for that course
+      instructorLinkPattern: '/course/\\d+/\\d+/',
+      // CSS class holding the instructor's name inside each link
+      instructorNameClass: 'instructor-card__name'
     },
+    // Paused: Reddit blocks unauthenticated search (403) and paid search is
+    // out of scope for now. See issues #2 and #7.
     reddit: {
       name: 'Reddit',
-      siteSearch: 'reddit.com/r/uva'
+      siteSearch: 'reddit.com/r/uva',
+      enabled: false
     }
   }
 };
@@ -95,15 +107,6 @@ function validateConfig() {
   if (!config.openai.apiKey || config.openai.apiKey.trim() === '') {
     errors.push('OpenAI API key is missing');
   }
-  
-  if (!config.google.apiKey || config.google.apiKey.trim() === '') {
-    errors.push('Google Search API key is missing');
-  }
-  
-  if (!config.google.searchEngineId || config.google.searchEngineId.trim() === '') {
-    errors.push('Google Search Engine ID is missing');
-  }
-  
   return {
     valid: errors.length === 0,
     errors

@@ -1,220 +1,252 @@
-// Google Custom Search API Service
-// Handles web searches for course and professor information
+// Search Service
+// Finds pages about a course and its professor.
+//
+// theCourseForum is looked up directly from its URL patterns (no search API,
+// no key, no cost). The patterns and page markers live in config.sources so a
+// change on theCourseForum's side is a config edit, not a code change.
+// Runs in the background service worker, so there is no DOMParser: HTML is
+// read with regular expressions.
 
 class SearchService {
-  constructor(apiKey, searchEngineId) {
-    this.apiKey = apiKey;
-    this.searchEngineId = searchEngineId;
-    this.baseUrl = 'https://www.googleapis.com/customsearch/v1';
-    console.log('[Cora][Search] Initialized with engine ID:', searchEngineId ? searchEngineId.substring(0, 10) + '...' : 'MISSING');
+  /**
+   * @param {object} sourcesConfig - config.sources
+   */
+  constructor(sourcesConfig) {
+    this.sources = sourcesConfig;
+    this.tcf = sourcesConfig.theCourseForum;
   }
 
   /**
-   * Search for course and professor information with progressive fallback strategy
-   * @param {object} courseInfo - Course information object
-   * @param {string} site - Specific site to search (e.g., 'thecourseforum.com')
-   * @returns {Promise<Array>} - Array of search results
+   * Find pages for one source
+   * @param {object} courseInfo - { courseNumber: 'CS 2100', professor: 'First Last', courseName }
+   * @param {string} site - a source's siteSearch value, e.g. 'thecourseforum.com'
+   * @returns {Promise<Array>} - [{ title, url, snippet, displayUrl }]
    */
   async searchCourse(courseInfo, site) {
-    console.log(`[Cora][Search] Starting progressive search for ${site}`);
-    
-    // Strategy 1: Professor name as required match
-    if (courseInfo.professor) {
-      console.log(`[Cora][Search] Strategy 1: Required professor "${courseInfo.professor}"`);
-      const results = await this._executeSearch(courseInfo, site, 'professor-required');
-      if (results.length > 0) {
-        console.log(`[Cora][Search] Strategy 1 succeeded with ${results.length} results`);
-        return results;
-      }
-      console.log(`[Cora][Search] Strategy 1 returned 0 results, trying Strategy 2`);
+    if (site === this.tcf.siteSearch) {
+      return this._searchTheCourseForum(courseInfo);
     }
-    
-    // Strategy 2: Professor in query, course acronym required
-    if (courseInfo.courseNumber) {
-      console.log(`[Cora][Search] Strategy 2: Required course "${courseInfo.courseNumber}"`);
-      const results = await this._executeSearch(courseInfo, site, 'course-required');
-      if (results.length > 0) {
-        console.log(`[Cora][Search] Strategy 2 succeeded with ${results.length} results`);
-        return results;
-      }
-      console.log(`[Cora][Search] Strategy 2 returned 0 results, trying Strategy 3`);
-    }
-    
-    // Strategy 3: Normal search with all info
-    console.log(`[Cora][Search] Strategy 3: Normal search with all info`);
-    const results = await this._executeSearch(courseInfo, site, 'normal');
-    console.log(`[Cora][Search] Strategy 3 returned ${results.length} results`);
-    return results;
-  }
-  
-  /**
-   * Execute a search with specific strategy
-   * @private
-   */
-  async _executeSearch(courseInfo, site, strategy) {
-    let query = '';
-    
-    if (strategy === 'professor-required') {
-      // Required professor match: +"Professor Name" courseNumber courseName
-      query = `+"${courseInfo.professor}"`;
-      if (courseInfo.courseNumber) query += ` ${courseInfo.courseNumber}`;
-      if (courseInfo.courseName) query += ` ${courseInfo.courseName}`;
-    } else if (strategy === 'course-required') {
-      // Required course match: +"DEPT ####" Professor Name courseName
-      query = `+"${courseInfo.courseNumber}"`;
-      if (courseInfo.professor) query += ` ${courseInfo.professor}`;
-      if (courseInfo.courseName) query += ` ${courseInfo.courseName}`;
-    } else {
-      // Normal search: all terms together
-      query = this._buildSearchQuery(courseInfo);
-    }
-    
-    console.log(`[Cora][Search] Executing ${strategy} search: "${query}"`);
-    
-    const params = new URLSearchParams({
-      key: this.apiKey,
-      cx: this.searchEngineId,
-      q: query.trim(),
-      siteSearch: site,
-      num: 5
-    });
-
-    try {
-      const startTime = Date.now();
-      const response = await fetch(`${this.baseUrl}?${params}`);
-      const duration = Date.now() - startTime;
-      
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error(`[Cora][Search][Error] API returned ${response.status} for ${site}: ${errorText}`);
-        let errorMessage = `Search API error (${response.status})`;
-        try {
-          const error = JSON.parse(errorText);
-          errorMessage = error.error?.message || errorMessage;
-        } catch (e) {
-          errorMessage = errorText || errorMessage;
-        }
-        throw new Error(errorMessage);
-      }
-
-      const data = await response.json();
-      const results = this._parseSearchResults(data);
-      console.log(`[Cora][Search] Found ${results.length} results on ${site} in ${duration}ms (${strategy})`);
-      return results;
-    } catch (error) {
-      console.error(`[Cora][Search][Error] Failed ${strategy} search on ${site}:`, error);
-      throw error;
-    }
+    throw new Error(`No search method for ${site}`);
   }
 
   /**
-   * Search multiple sources
-   * @param {object} courseInfo - Course information object
-   * @param {Array<string>} sites - Array of sites to search
-   * @returns {Promise<object>} - Object with results per site
+   * Search several sources in parallel. One failing source doesn't stop the others.
+   * @param {object} courseInfo
+   * @param {Array<string>} sites
+   * @returns {Promise<object>} - { [site]: { site, results, success, error? } }
    */
   async searchMultipleSources(courseInfo, sites) {
-    console.log(`[Cora][Search] Searching ${sites.length} sources: ${sites.join(', ')}`);
-    const startTime = Date.now();
-    
-    const searchPromises = sites.map(site => 
+    const results = await Promise.all(sites.map(site =>
       this.searchCourse(courseInfo, site)
         .then(results => ({ site, results, success: true }))
         .catch(error => {
           console.warn(`[Cora][Search][Warning] Search failed for ${site}: ${error.message}`);
           return { site, error: error.message, success: false };
         })
-    );
+    ));
 
-    const results = await Promise.all(searchPromises);
-    const duration = Date.now() - startTime;
-    
-    const successCount = results.filter(r => r.success).length;
-    console.log(`[Cora][Search] Completed ${successCount}/${sites.length} searches in ${duration}ms`);
-    
     return results.reduce((acc, result) => {
       acc[result.site] = result;
       return acc;
     }, {});
   }
 
-  /**
-   * Build search query from course information
-   * @private
-   */
-  _buildSearchQuery(courseInfo) {
-    const parts = [];
-    
-    // Prioritize course number and professor for more specific results
-    if (courseInfo.courseNumber) {
-      parts.push(courseInfo.courseNumber);
-    }
-    if (courseInfo.professor && courseInfo.professor !== 'N/A') {
-      parts.push(courseInfo.professor);
-    }
-    // Add course name if no professor or if we have very little info
-    if (!courseInfo.professor && courseInfo.courseName) {
-      parts.push(courseInfo.courseName);
-    }
-    
-    const query = parts.join(' ');
-    console.log(`[Cora][Search] Built query: "${query}" from`, courseInfo);
-    return query;
-  }
+  // ---------------------------------------------------------------------------
+  // theCourseForum
+  // ---------------------------------------------------------------------------
 
-  /**
-   * Parse Google Custom Search results
-   * @private
-   */
-  _parseSearchResults(data) {
-    if (!data.items || data.items.length === 0) {
-      console.log('[Cora][Search] No results found in response');
+  async _searchTheCourseForum(courseInfo) {
+    const code = this._parseCourseCode(courseInfo.courseNumber);
+    if (!code) {
+      throw new Error(`Couldn't read a course code from "${courseInfo.courseNumber}"`);
+    }
+
+    const coursePage = await this._findCoursePage(code);
+    if (!coursePage) {
+      console.log(`[Cora][Search][TCF] No theCourseForum page for ${code.mnemonic} ${code.number}`);
       return [];
     }
 
-    const parsed = data.items.map(item => ({
-      title: item.title,
-      url: item.link,
-      snippet: item.snippet,
-      displayUrl: item.displayLink
-    }));
-    
-    console.log(`[Cora][Search] Parsed ${parsed.length} results`);
-    return parsed;
+    const courseResult = {
+      title: `${code.mnemonic} ${code.number} on theCourseForum`,
+      url: coursePage.url,
+      snippet: `Course page for ${code.mnemonic} ${code.number} with ratings for each instructor.`,
+      displayUrl: this.tcf.siteSearch
+    };
+
+    const instructors = this._parseInstructors(coursePage.html);
+    console.log(`[Cora][Search][TCF] Found ${instructors.length} instructors on ${coursePage.url}`);
+
+    if (instructors.length === 0 && courseInfo.professor) {
+      // The course page loaded but no instructor links matched: likely a
+      // layout change on theCourseForum. Keep going with the course page.
+      console.warn('[Cora][Search][TCF] No instructor links found; theCourseForum layout may have changed (check config.sources.theCourseForum)');
+    }
+
+    const match = courseInfo.professor
+      ? this._matchInstructor(courseInfo.professor, instructors)
+      : null;
+
+    if (!match) {
+      return [courseResult];
+    }
+
+    console.log(`[Cora][Search][TCF] Matched "${courseInfo.professor}" to "${match.name}"`);
+    return [
+      {
+        title: `${match.name} – ${code.mnemonic} ${code.number} reviews on theCourseForum`,
+        url: match.url,
+        snippet: `Student reviews of ${match.name} teaching ${code.mnemonic} ${code.number}.`,
+        displayUrl: this.tcf.siteSearch
+      },
+      courseResult
+    ];
+  }
+
+  /**
+   * 'CS 2100' / 'cs2100' -> { mnemonic: 'CS', number: '2100' }
+   */
+  _parseCourseCode(courseNumber) {
+    const m = (courseNumber || '').trim().match(/^([A-Za-z]{2,6})\s*(\d{4})/);
+    return m ? { mnemonic: m[1].toUpperCase(), number: m[2] } : null;
+  }
+
+  /**
+   * Load the course page from its expected path, falling back to
+   * theCourseForum's own search page if that path no longer works.
+   * @returns {Promise<{url, html}|null>}
+   */
+  async _findCoursePage({ mnemonic, number }) {
+    const direct = this._withAllInstructors(
+      this.tcf.baseUrl + this._fill(this.tcf.coursePath, { mnemonic, number }));
+    const page = await this._fetchHtml(direct);
+    if (page) return { url: direct, html: page };
+
+    // Fallback: search theCourseForum and follow the link for this course
+    const searchUrl = this.tcf.baseUrl + this._fill(this.tcf.searchPath, { query: `${mnemonic} ${number}` });
+    const searchHtml = await this._fetchHtml(searchUrl);
+    if (!searchHtml) return null;
+
+    const linkRe = new RegExp(`href="([^"]*/${mnemonic}/${number}/?)"`, 'i');
+    const link = searchHtml.match(linkRe);
+    if (!link) return null;
+
+    const url = this._withAllInstructors(new URL(link[1], this.tcf.baseUrl).href);
+    const html = await this._fetchHtml(url);
+    return html ? { url, html } : null;
+  }
+
+  /**
+   * Pull instructor links and names from a course page
+   * @returns {Array<{name, url}>}
+   */
+  _parseInstructors(html) {
+    const anchorRe = new RegExp(
+      `<a[^>]*href="(${this.tcf.instructorLinkPattern})"[^>]*>([\\s\\S]*?)</a>`, 'gi'
+    );
+    const nameRe = new RegExp(`class="[^"]*\\b${this.tcf.instructorNameClass}\\b[^"]*"[^>]*>([^<]+)<`, 'i');
+
+    const seen = new Set();
+    const instructors = [];
+    for (const [, href, inner] of html.matchAll(anchorRe)) {
+      if (seen.has(href)) continue;
+      seen.add(href);
+      // Prefer the name element; otherwise use the link's first line of text
+      const named = inner.match(nameRe);
+      const text = named
+        ? named[1]
+        : inner.replace(/<[^>]+>/g, '\n').split('\n').map(s => s.trim()).find(Boolean);
+      const name = this._decode((text || '').trim());
+      if (name) instructors.push({ name, url: new URL(href, this.tcf.baseUrl).href });
+    }
+    return instructors;
+  }
+
+  /**
+   * Match the SIS instructor name to a theCourseForum instructor.
+   * Tries: exact name, then first initial + last name, then a unique last name.
+   */
+  _matchInstructor(professor, instructors) {
+    const target = this._nameParts(professor);
+    if (!target) return null;
+    const candidates = instructors
+      .map(i => ({ ...i, parts: this._nameParts(i.name) }))
+      .filter(i => i.parts);
+
+    const exact = candidates.find(c => c.parts.full === target.full);
+    if (exact) return exact;
+
+    const initialLast = candidates.find(c =>
+      c.parts.last === target.last && c.parts.first[0] === target.first[0]);
+    if (initialLast) return initialLast;
+
+    const sameLast = candidates.filter(c => c.parts.last === target.last);
+    return sameLast.length === 1 ? sameLast[0] : null;
+  }
+
+  _nameParts(name) {
+    const words = (name || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[^a-z\s-]/g, ' ')
+      .split(/\s+/).filter(Boolean);
+    if (words.length === 0) return null;
+    return { first: words[0], last: words[words.length - 1], full: words.join(' ') };
+  }
+
+  // ---------------------------------------------------------------------------
+  // helpers
+  // ---------------------------------------------------------------------------
+
+  /** Returns the page's HTML, null on 404, and throws on other failures. */
+  async _fetchHtml(url) {
+    let response;
+    try {
+      response = await fetch(url, { headers: { Accept: 'text/html' } });
+    } catch (error) {
+      throw new Error(`Couldn't reach ${new URL(url).host}: ${error.message}`);
+    }
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(`${new URL(url).host} returned ${response.status}`);
+    }
+    return response.text();
+  }
+
+  _withAllInstructors(url) {
+    const query = this.tcf.allInstructorsQuery;
+    if (!query) return url;
+    return url + (url.includes('?') ? '&' : '?') + query;
+  }
+
+  _fill(template, values) {
+    return template.replace(/\{(\w+)\}/g, (_, key) => encodeURIComponent(values[key] ?? ''));
+  }
+
+  _decode(text) {
+    return text
+      .replace(/&amp;/g, '&').replace(/&#39;|&#x27;/g, "'")
+      .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
   }
 }
 
-// Stub implementation for testing without API key
+// Stub implementation for testing without network access
 class SearchServiceStub extends SearchService {
   constructor() {
-    super('stub-key', 'stub-engine-id');
+    super({ theCourseForum: { siteSearch: 'thecourseforum.com' } });
   }
 
   async searchCourse(courseInfo, site) {
     console.log(`[STUB] Searching ${site} for:`, courseInfo);
-    
-    // Simulate API delay
     await new Promise(resolve => setTimeout(resolve, 300));
-    
-    // Return mock results
-    const mockResults = [
+    return [
       {
         title: `${courseInfo.courseNumber} with Professor ${courseInfo.professor} - ${site}`,
         url: `https://${site}/course/${courseInfo.courseNumber}`,
-        snippet: `Student reviews and ratings for ${courseInfo.courseName} taught by ${courseInfo.professor}. Overall rating: 4.5/5. Students praise the teaching style and course organization.`,
-        displayUrl: site
-      },
-      {
-        title: `Review: ${courseInfo.professor} - ${courseInfo.courseNumber}`,
-        url: `https://${site}/professor/${courseInfo.professor}`,
-        snippet: `Detailed review of Professor ${courseInfo.professor}'s ${courseInfo.courseNumber} course. Great lectures, fair grading, manageable workload. Highly recommended for students interested in the subject.`,
+        snippet: `Student reviews and ratings for ${courseInfo.courseName} taught by ${courseInfo.professor}. Overall rating: 4.5/5.`,
         displayUrl: site
       }
     ];
-    
-    return mockResults;
   }
 }
 
 export { SearchService, SearchServiceStub };
-

@@ -12,13 +12,12 @@ class CourseAnalyzer {
     
     // Check if API keys are available
     const hasOpenAI = config.openai.apiKey && config.openai.apiKey.trim() !== '';
-    const hasGoogle = config.google.apiKey && config.google.apiKey.trim() !== '' && 
-                      config.google.searchEngineId && config.google.searchEngineId.trim() !== '';
     
-    console.log('[Cora][Analyzer] API keys available - OpenAI:', hasOpenAI, 'Google:', hasGoogle);
+    console.log('[Cora][Analyzer] API keys available - OpenAI:', hasOpenAI);
     
-    // Use stubs if requested OR if API keys are missing
-    if (useStubs || !hasGoogle || !hasOpenAI) {
+    // Use stubs if requested OR if the OpenAI key is missing
+    // (search needs no key: theCourseForum is looked up directly)
+    if (useStubs || !hasOpenAI) {
       console.log('[Cora][Analyzer] Using stub implementations for services');
       this.searchService = new SearchServiceStub();
       this.scraperService = new ScraperServiceStub();
@@ -26,7 +25,7 @@ class CourseAnalyzer {
       this.usingStubs = true;
     } else {
       console.log('[Cora][Analyzer] Using real API services');
-      this.searchService = new SearchService(config.google.apiKey, config.google.searchEngineId);
+      this.searchService = new SearchService(config.sources);
       this.scraperService = new ScraperService();
       this.openaiService = new OpenAIService(config.openai.apiKey, config.openai.model);
       this.usingStubs = false;
@@ -114,10 +113,9 @@ class CourseAnalyzer {
     console.log('[Cora][Analyzer] Step 1: Searching sources...');
     const startTime = Date.now();
     
-    const sources = [
-      this.config.sources.theCourseForum.siteSearch,
-      this.config.sources.reddit.siteSearch
-    ];
+    const sources = Object.values(this.config.sources)
+      .filter(source => source.enabled)
+      .map(source => source.siteSearch);
     
     const searchResults = await this.searchService.searchMultipleSources(courseInfo, sources);
     
