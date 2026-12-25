@@ -942,11 +942,33 @@ function addCoraButton(row) {
     return;
   }
   
-  // Get the button container (parent of Share button)
-  const buttonContainer = shareButton.parentElement;
+  // Find the row of action buttons (Share, Add To Planner, ...). SIS may wrap
+  // Share in its own container, so walk up until we reach the element that
+  // holds the other buttons too, and insert next to Share's wrapper there.
+  const { container, anchor } = findActionButtonRow(shareButton, detailsRow);
   console.log(`[Cora Debug] Found button container for row ${rowId}`);
-  
-  insertCoraButtonInContainer(buttonContainer, shareButton, row, rowId);
+
+  insertCoraButtonInContainer(container, anchor, row, rowId);
+}
+
+// Walk up from the Share button to the lowest ancestor that contains more
+// buttons than Share's own wrapper does. Returns that ancestor (container) and
+// its child that holds Share (anchor), so Cora sits beside Share, not inside it.
+function findActionButtonRow(shareButton, stopAt) {
+  const countButtons = (el) =>
+    el.querySelectorAll('button, [role="button"]').length +
+    (el.matches('button, [role="button"]') ? 1 : 0);
+
+  let anchor = shareButton;
+  while (anchor.parentElement && anchor.parentElement !== stopAt) {
+    const parent = anchor.parentElement;
+    if (countButtons(parent) > countButtons(anchor)) {
+      return { container: parent, anchor };
+    }
+    anchor = parent;
+  }
+  // Fallback: old behavior
+  return { container: shareButton.parentElement, anchor: shareButton };
 }
 
 // Helper function to insert the button into the button container
